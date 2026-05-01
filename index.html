@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rainbow Fingertip Threads</title>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.min.js"></script>
+<style>
+html,body{margin:0;padding:0;overflow:hidden;background:#000;font-family:Arial,sans-serif}
+#video,#canvas{position:fixed;top:0;left:0;width:100vw;height:100vh;object-fit:cover}
+#video{transform:scaleX(-1);background:#111}
+#canvas{pointer-events:none}
+#info{position:fixed;top:10px;left:10px;right:10px;color:#fff;background:rgba(0,0,0,.55);padding:12px 14px;border-radius:12px;z-index:5;line-height:1.4}
+#startBtn{margin-top:8px;padding:10px 14px;border:0;border-radius:10px;cursor:pointer;font-weight:bold}
+.small{font-size:12px;opacity:.9}
+</style>
+</head>
+<body>
+<div id="info">
+  <div><strong>Rainbow Fingertip Threads</strong></div>
+  <div>Please click <strong>Allow</strong> in the browser popup to use your camera. If you denied it before, enable camera access in browser site settings, then reload this page.</div>
+  <button id="startBtn">Enable Camera</button>
+  <div class="small" id="status">Requesting camera permission...</div>
+</div>
+<video id="video" autoplay playsinline muted></video>
+<canvas id="canvas"></canvas>
+<script>
+const video=document.getElementById('video');
+const canvas=document.getElementById('canvas');
+const ctx=canvas.getContext('2d');
+const statusEl=document.getElementById('status');
+const startBtn=document.getElementById('startBtn');
+let stream=null;
+
+function resize(){canvas.width=innerWidth;canvas.height=innerHeight;}
+resize();
+addEventListener('resize',resize);
+
+const fingertipIds=[4,8,12,16,20];
+const colors=['#ff0000','#ff7f00','#ffff00','#00ff00','#0000ff','#4b0082','#9400d3'];
+
+function setStatus(msg){statusEl.textContent=msg;}
+
+function drawThreads(points){
+  ctx.lineWidth=4;
+  ctx.lineCap='round';
+  for(let i=0;i<points.length;i++){
+    for(let j=i+1;j<points.length;j++){
+      const p1=points[i],p2=points[j];
+      const grad=ctx.createLinearGradient(p1.x,p1.y,p2.x,p2.y);
+      colors.forEach((c,k)=>grad.addColorStop(k/(colors.length-1),c));
+      ctx.strokeStyle=grad;
+      ctx.beginPath();
+      ctx.moveTo(p1.x,p1.y);
+      ctx.lineTo(p2.x,p2.y);
+      ctx.stroke();
+          ctx.shadowBlur = 0;
+    }
+  }
+  points.forEach((p,idx)=>{
+    ctx.fillStyle=colors[idx%colors.length];
+    ctx.beginPath();
+    ctx.arc(p.x,p.y,8,0,Math.PI*2);
+    ctx.fill();
+  });
+}
+
+const hands=new Hands({locateFile:(file)=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+hands.setOptions({
+  maxNumHands:2,
+  modelComplexity:1,
+  minDetectionConfidence:0.7,
+  minTrackingConfidence:0.7
+});
+
+hands.onResults(results=>{
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(results.multiHandLandmarks && results.multiHandLandmarks.length){
+    const allHands = results.multiHandLandmarks.map(hand => fingertipIds.map(id=>({
+      x:(1-hand[id].x)*canvas.width,
+      y:hand[id].y*canvas.height
+    })));
+
+    // If two hands detected: connect every fingertip on left hand to every fingertip on right hand
+    if(allHands.length >= 2){
+      const handA = allHands[0];
+      const handB = allHands[1];
+      for(let i=0;i<5;i++){
+        for(let j=0;j<5;j++){
+          const p1 = handA[i];
+          const p2 = handB[j];
+          const grad = ctx.createLinearGradient(p1.x,p1.y,p2.x,p2.y);
+          colors.forEach((c,k)=>grad.addColorStop(k/(colors.length-1),c));
+          ctx.strokeStyle = grad;
+          ctx.lineWidth = 3;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.shadowBlur = 10;
+          ctx.shadowColor = 'rgba(255,255,255,0.35)';
+          ctx.beginPath();
+          ctx.moveTo(p1.x,p1.y);
+          ctx.lineTo(p2.x,p2.y);
+          ctx.stroke();
+        }
+      }
+      // fingertip dots removed for cleaner look
+    } else {
+      // One hand fallback: normal web threads on one hand
+      drawThreads(allHands[0]);
+    }
+  }
+});
+
+async function processFrame(){
+  if(video.readyState>=2){
+    await hands.send({image:video});
+  }
+  requestAnimationFrame(processFrame);
+}
+
+async function startCamera(){
+  try{
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+      throw new Error('Camera API not supported in this browser.');
+    }
+    if(location.protocol!=='https:' && location.hostname!=='localhost' && location.hostname!=='127.0.0.1'){
+      setStatus('Warning: Camera usually requires HTTPS or localhost.');
+    }
+    stream=await navigator.mediaDevices.getUserMedia({video:{width:1280,height:720,facingMode:'user'},audio:false});
+    video.srcObject=stream;
+    await video.play();
+    setStatus('Camera started. Show your hand to the camera.');
+    startBtn.style.display='none';
+    processFrame();
+  }catch(err){
+    console.error(err);
+    if(err.name==='NotAllowedError'){
+      setStatus('Permission denied. Allow camera access in browser settings and reload.');
+    }else if(err.name==='NotFoundError'){
+      setStatus('No camera found on this device.');
+    }else{
+      setStatus('Failed to start camera: '+err.message);
+    }
+  }
+}
+
+startBtn.addEventListener('click',startCamera);
+
+// Auto-prompt for permission shortly after load when allowed by browser
+window.addEventListener('load',()=>{setTimeout(()=>{startCamera();},500);});
+
+// Basic runtime checks / test cases
+console.assert(Array.isArray(fingertipIds) && fingertipIds.length===5,'Expected 5 fingertip IDs');
+console.assert(colors.length>=7,'Expected rainbow color list');
+console.assert(typeof drawThreads==='function','drawThreads should exist');
+</script>
+</body>
+</html>
